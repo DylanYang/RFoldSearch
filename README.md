@@ -26,6 +26,7 @@ RFoldSearch enables fast RNA tertiary-structure search with 3Dr, a learned discr
       - [Tokenize a structure into 3Dr](#tokenize-a-structure-into-3dr)
       - [Search](#search-1)
   * [Third-party components](#third-party-components)
+  * [Citation](#citation)
   * [License](#license)
 
 ## Installation
@@ -319,6 +320,26 @@ program, and `--clusters` consumes the output of CD-HIT-EST (Fu et al.,
 *Bioinformatics* 2012). Neither source is vendored; both are installed from
 bioconda by `environment.yml`, and after a plain `pip install` users supply
 their own binaries.
+
+## Citation
+
+If you use RFoldSearch in your research, please cite:
+
+```bibtex
+@article{chen2026rfoldsearch,
+  title   = {{RFoldSearch} enables fast {RNA} structure search beyond sequence similarity},
+  author  = {Chen, Ruyi and
+             Yang, Wudao and
+             Li, Hongxiang and
+             Rost, Burkhard and
+             Bod{\'e}n, Mikael and
+             Heinzinger, Michael},
+  journal = {bioRxiv},
+  year    = {2026},
+  doi     = {10.64898/2026.11.23.768743},
+  url     = {https://doi.org/10.64898/2026.11.23.768743}
+}
+```
 
 ## License
 
