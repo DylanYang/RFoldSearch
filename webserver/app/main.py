@@ -353,19 +353,23 @@ def download(job_id: str, format: str = "tsv"):
 
 
 # ---- pages ------------------------------------------------------------------
+# browsers must revalidate the page, so a redeploy is seen at once (app.js is versioned in it)
+PAGE_HEADERS = {"Cache-Control": "no-cache"}
+
+
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers=PAGE_HEADERS)
 
 
 @app.get("/tutorial")
 def tutorial_page():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers=PAGE_HEADERS)
 
 
 @app.get("/result/{job_id}")
 def result_page(job_id: str):
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers=PAGE_HEADERS)
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

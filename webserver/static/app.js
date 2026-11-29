@@ -354,7 +354,7 @@ const covT = (a) => (a && a.n_aligned ? (a.t_end - a.t_start + 1) / a.t_len : nu
 function covBar(frac) {
   if (frac == null) return "—";
   const w = Math.max(2, Math.round(100 * frac));
-  return `<span class="covbar"><span class="cbar"><i style="width:${Math.round(w * 0.64)}px"></i></span><span class="pc">${pct(frac)}</span></span>`;
+  return `<span class="covbar"><span class="cbar"><i style="width:${Math.round(w * 0.48)}px"></i></span><span class="pc">${pct(frac)}</span></span>`;
 }
 
 // NuFold / RNAcentral models are named URS<id>_<taxid>_rank_<n>
@@ -495,6 +495,13 @@ async function openDetail(h) {
   drawStructure(h);
 }
 
+// PDB experimental methods arrive upper-case ("X-RAY DIFFRACTION, NEUTRON DIFFRACTION");
+// show them in sentence case ("X-ray diffraction, neutron diffraction"), keeping NMR.
+function methodName(m) {
+  const t = String(m).trim().toLowerCase().replace(/\bnmr\b/g, "NMR").replace(/\bx-ray\b/g, "X-ray");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 function alignmentHtml(h, a) {
   const noSeq = a.t_seq_known === false;
   const cq = a.n_aligned ? (a.q_end - a.q_start + 1) / a.q_len : null;
@@ -502,14 +509,13 @@ function alignmentHtml(h, a) {
   // the TM-score of the results table: US-align's in RFoldSearch-TM, the search's TM_a otherwise
   const usalign = job.results[activeDb]?.rerank === "tm" && h.tm_mean != null;
   const tmScore = usalign ? h.tm_mean : h.tm_a ?? a.tm_a ?? null;
-  const tmNote = usalign ? "US-align, mean of query/target normalised" : "mean of query/target normalised";
   const stat = (k, v, sub) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
   const stats = [
-    stat("TM-score", tmScore == null ? "—" : tmScore.toFixed(3), tmNote),
-    stat("RMSD", a.rmsd == null ? "—" : `${a.rmsd.toFixed(2)} Å`, `${a.n_aligned} aligned nt`),
+    stat("TM-score", tmScore == null ? "—" : tmScore.toFixed(3)),
+    stat("RMSD", a.rmsd == null ? "—" : `${a.rmsd.toFixed(2)} Å`),
     stat("Query / target coverage", `${pct(cq)} / ${pct(ct)}`, `Query ${a.q_start}–${a.q_end}/${a.q_len} · Target ${a.t_start}–${a.t_end}/${a.t_len}`),
     noSeq ? stat("3Dr identity", pct(a.token_identity))
-          : stat("Seq identity", pct(a.seq_identity), `3Dr identity ${pct(a.token_identity)}`),
+          : stat("Seq identity / 3Dr identity", `${pct(a.seq_identity)} / ${pct(a.token_identity)}`),
   ].join("");
   const W = 60, lines = [];
   const cell = (ch, chain, pos) => (ch === "-" ? ch : `<span class="nt" data-c="${chain}" data-p="${pos}">${esc(ch)}</span>`);
@@ -532,8 +538,11 @@ function alignmentHtml(h, a) {
   const structure = h.title ? `<div class="r"><span>Structure</span><span>${esc(h.title)}</span></div>` : "";
   const urs = !h.pdb && h.target.match(URS);
   const links = urs ? `<div class="r"><span>Links</span><span>${nufoldLink(urs, "NuFold entry ↗")} · ${rnacentralLink(urs, "RNAcentral ↗")}</span></div>` : "";
-  const method = h.method ? `<div class="r"><span>Method</span><span>${esc(h.method)}${h.resolution ? ` · ${Number(h.resolution).toFixed(2)} Å` : ""}</span></div>` : "";
-  const top = structure + method + links;
+  const method = h.method ? `<div class="r"><span>Method</span><span>${esc(methodName(h.method))}</span></div>` : "";
+  const res = Number(h.resolution);
+  const resolution = h.resolution != null && h.resolution !== "" && res > 0
+    ? `<div class="r"><span>Resolution</span><span>${res.toFixed(2)} Å</span></div>` : "";
+  const top = structure + method + resolution + links;
   return `${top ? `<div class="summary">${top}</div>` : ""}
     <div class="stats">${stats}</div>
     ${lines.length ? `<pre class="aln">${lines.join("\n")}</pre><div class="aln-note">Click a nucleotide to locate it, and its aligned partner, in the 3D view.</div>`
