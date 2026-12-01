@@ -401,10 +401,11 @@
   .seg.modes input:checked { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 4.9px, #fff 5.7px) }
   .seg.modes .m-name { font-size: 16.2px; font-weight: 600 }
   .seg.modes .m-sub { font-size: 12.5px; color: var(--ink-2) }
-  footer { text-align: left; border-top: 1px solid var(--line); padding: 19.4px 19.4px 25.9px; margin-top: 29.2px;
+  footer { text-align: center; border-top: 1px solid var(--line); padding: 19.4px 19.4px 25.9px; margin-top: 29.2px;
            color: var(--ink-2); font-size: 11.8px; max-width: 1029.8px }
   footer a { color: inherit; text-decoration: underline; text-underline-offset: 2px }
-  footer.ref { max-width: 1320px; line-height: 1.45 }
+  /* the two lines share one left edge; the block as a whole is centred */
+  footer.ref { max-width: 1320px; line-height: 1.45; display: grid; justify-content: center; text-align: left }
   footer.ref .ref-h { font-size: 15px; font-weight: 600; color: var(--ink); margin-bottom: 3px }
   footer.ref .ref-c { font-size: 12.5px }
   @media (max-width: 700px) {
