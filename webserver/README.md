@@ -61,7 +61,9 @@ one takes minutes, which is why the healthcheck has a long start period.
 |---|---|
 | `RFOLDSEARCH_DBS` | Pipe-separated `key=Label:path` entries. The separator is `|`, not a comma, because labels carry commas; the path is taken from the last colon, so paths may contain colons too. Every entry is loaded at startup and appears in the database menu. |
 | `RFOLDSEARCH_MODEL` | Tokeniser checkpoint. Defaults to the one bundled with the package. |
-| `RFOLDSEARCH_MAX_CONCURRENT` | Searches allowed to run at once (default: cores − 1). Over the limit the API returns 503 rather than queueing. |
+| `RFOLDSEARCH_MAX_CONCURRENT` | Searches allowed to run at once (default 2; more slots add CPU contention, not throughput). |
+| `RFOLDSEARCH_QUEUE_MAX` | Requests that may wait for a slot (default 20). Beyond it the API returns 503 "server busy". |
+| `RFOLDSEARCH_QUEUE_WAIT_S` | Longest wait for a slot, in seconds (default 120), after which the API returns 503 "server busy". |
 | `RFOLDSEARCH_TOP_N_CAP` | Largest candidate depth a request may ask for (default 2000). |
 | `RFOLDSEARCH_MAX_UPLOAD_MB` | Upload size limit (default 32). |
 | `USALIGN` | Path to the `USalign` binary. Without it `rerank=tm` returns 501 and the rest of the server works normally. |

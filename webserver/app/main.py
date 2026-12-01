@@ -10,11 +10,12 @@ Databases are declared in RFOLDSEARCH_DBS as pipe-separated key=label:path
 entries, so the same server can hold the experimental sets and a
 half-million predicted one.
 
-Searches run on a small thread pool and are bounded by a semaphore rather
-than a queue with unbounded admission: a search holds a core for its
-duration, so accepting more concurrent work than there are cores makes
-every request slower without serving anyone sooner. Over the limit the
-server says so with 503 instead of silently queueing.
+Searches run on a small thread pool and are bounded by a semaphore: a
+search holds a core for its duration, so accepting more concurrent work
+than there are cores makes every request slower without serving anyone
+sooner. When every slot is taken a request waits in a short, bounded
+queue (QUEUE_MAX requests, QUEUE_WAIT seconds each); past either bound
+the server answers 503 "busy" rather than letting the backlog grow.
 """
 from __future__ import annotations
 
@@ -48,8 +49,15 @@ STATIC = HERE.parent / "static"
 EXAMPLES = STATIC / "examples"
 
 MAX_UPLOAD = int(os.environ.get("RFOLDSEARCH_MAX_UPLOAD_MB", "32")) * 1024 * 1024
-MAX_CONCURRENT = int(os.environ.get("RFOLDSEARCH_MAX_CONCURRENT",
-                                    str(max(1, (os.cpu_count() or 2) - 1))))
+# Each search already uses many threads and searches of one database are
+# serialised by its lock, so extra slots only add CPU contention: on the
+# 28-core host, 12 simultaneous searches finished in 29 s with 1 slot, 39 s
+# with 2 and 62 s with 6. Two keeps one slot free beside a long TM search.
+MAX_CONCURRENT = int(os.environ.get("RFOLDSEARCH_MAX_CONCURRENT", "2"))
+QUEUE_MAX = int(os.environ.get("RFOLDSEARCH_QUEUE_MAX", "20"))
+QUEUE_WAIT = float(os.environ.get("RFOLDSEARCH_QUEUE_WAIT_S", "120"))  # nginx read timeout is 300 s
+BUSY = ("The server is busy right now (all search slots are in use). "
+        "Please try again in a minute.")
 TOP_N_CAP = int(os.environ.get("RFOLDSEARCH_TOP_N_CAP", "2000"))
 JOBS_DIR = Path(os.environ.get("RFOLDSEARCH_JOBS_DIR", HERE.parent / "jobs"))
 JOB_CACHE = 200                         # records kept in memory
@@ -63,6 +71,34 @@ engine = Engine(spec=os.environ.get("RFOLDSEARCH_DBS", ""),
 pool = ThreadPoolExecutor(max_workers=MAX_CONCURRENT,
                           thread_name_prefix="rfsearch")
 slots = asyncio.Semaphore(MAX_CONCURRENT)
+_waiting = 0                            # requests queued for a slot
+
+
+async def _take_slot() -> None:
+    """Acquire a search slot, waiting in the bounded queue if all are busy.
+
+    Polls instead of awaiting slots.acquire() under wait_for, so a timeout
+    can never cancel an acquire that already succeeded and leak a slot;
+    acquire() on an unlocked semaphore returns without yielding, so the
+    check-then-take below is atomic on the event loop."""
+    global _waiting
+    if not slots.locked():
+        await slots.acquire()
+        return
+    if _waiting >= QUEUE_MAX:
+        raise HTTPException(503, BUSY)
+    _waiting += 1
+    try:
+        deadline = time.monotonic() + QUEUE_WAIT
+        while slots.locked():
+            if time.monotonic() >= deadline:
+                raise HTTPException(503, BUSY)
+            await asyncio.sleep(0.25)
+        await slots.acquire()
+    finally:
+        _waiting -= 1
+
+
 _jobs: "OrderedDict[str, dict]" = OrderedDict()
 
 
@@ -129,6 +165,9 @@ def health():
         "databases": [h.info() for h in engine.databases.values()]
                      + [d for d in (remote.info(k) for k in remote.REMOTE) if d],
         "max_concurrent": MAX_CONCURRENT,
+        "busy_slots": MAX_CONCURRENT - slots._value,
+        "queued": _waiting,
+        "queue_max": QUEUE_MAX,
         "top_n_cap": TOP_N_CAP,
         "max_upload_mb": MAX_UPLOAD // (1024 * 1024),
         "usalign": bool(os.environ.get("USALIGN")),
@@ -205,9 +244,8 @@ async def search(request: Request):
         raise HTTPException(413, f"structure larger than "
                                  f"{MAX_UPLOAD // (1024 * 1024)} MB")
 
-    if slots.locked():
-        raise HTTPException(503, "all search slots busy; retry shortly")
-    async with slots:
+    await _take_slot()
+    try:
         loop = asyncio.get_running_loop()
         try:
             data, notice = await loop.run_in_executor(pool, first_rna_chain, data, name)
@@ -241,6 +279,8 @@ async def search(request: Request):
                                          f"server: {exc}")
             except ValueError as exc:             # e.g. query too short for k-mer
                 raise HTTPException(422, str(exc))
+    finally:
+        slots.release()
 
     job = {
         "id": secrets.token_urlsafe(9),

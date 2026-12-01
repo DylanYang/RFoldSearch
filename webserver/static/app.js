@@ -25,9 +25,13 @@ function showError(msg) {
 async function api(url, opts) {
   const r = await fetch(url, opts);
   if (!r.ok) {
-    let msg = `${r.status} ${r.statusText}`;
+    let msg = r.status === 503
+      ? "The server is temporarily unavailable. Please try again in a minute."
+      : `${r.status} ${r.statusText}`;
     try { const j = await r.json(); if (j.detail) msg = j.detail; } catch (_) { /* not JSON */ }
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = r.status;
+    throw err;
   }
   return r;
 }
@@ -241,14 +245,22 @@ async function submit(e) {
   $("res-loading-text").textContent =
     `Searching ${dbs.length} database${dbs.length > 1 ? "s" : ""}…`;
   $("go").disabled = true;
+  // searches normally finish in seconds; a longer wait usually means the
+  // request is queued behind others for a free slot (server waits up to 2 min)
+  const slow = setTimeout(() => {
+    $("res-loading-text").textContent =
+      "Still working: the server is busy, so your search may be waiting in a short queue…";
+  }, 8000);
   try {
     job = await (await api("/api/search", { method: "POST", body: fd })).json();
     history.pushState({}, "", `/result/${job.id}`);
     renderResult();
   } catch (err) {
     showView("search");
-    showError(`Search failed: ${err.message}`);
+    // 503 is capacity, not a failed search: show the server's message as is
+    showError(err.status === 503 ? err.message : `Search failed: ${err.message}`);
   } finally {
+    clearTimeout(slow);
     $("res-loading").hidden = true;
     updateGo();
   }
