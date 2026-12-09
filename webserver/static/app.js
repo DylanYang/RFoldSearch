@@ -101,14 +101,24 @@ function speciesOf(h) {                                                      // 
 }
 function rnaName(h) {                                                        // description without a repeated species
   let d = niceDesc(h.desc || h.title || "");
-  if (URS.test(h.target)) {                                                  // predicted: drop "(house mouse)" copies of the organism column
-    const parts = d.split(";").map((x) => x.replace(/^\s*\([^)]*\)\s*/, "").replace(/\s*\([^)]*\)\s*$/, "").trim()).filter(Boolean);
+  if (URS.test(h.target)) {                                                  // predicted: drop repeated "; "-separated parts
+    // (no bracket stripping here: brackets inside a description are gene
+    // names, IRES, tRNA ids and the like; the common-name bracket is removed
+    // with the species name below)
+    const parts = d.split(";").map((x) => x.trim()).filter(Boolean);
     d = [...new Set(parts)].join("; ");
   }
   const sp = speciesOf(h).name.replace(/\s*\(.*$/, "");
   if (sp && d.toLowerCase().startsWith(sp.toLowerCase() + " ")) {
-    d = d.slice(sp.length + 1).trim();
-    if (/^[a-z]{3,}\b/.test(d)) d = d.charAt(0).toUpperCase() + d.slice(1);
+    // RNAcentral descriptions read "Homo sapiens (human) HSALNT0248557": the
+    // bracket right after the species name is its common name, already shown
+    // in the organism line, so drop it with the name. Brackets anywhere else
+    // are part of the RNA's own description and stay. Display only: the
+    // stored metadata, API and downloads keep the original text.
+    d = d.slice(sp.length + 1).replace(/^\([^()]*\)\s*/, "").trim();
+    // capitalise a plain first word ("novel transcript"), never an identifier
+    // such as "hsa-miR-660-3p" or "mmu-let-7a", whose prefix is lowercase by convention
+    if (/^[a-z]{3,}(-[a-z]{3,})*(?=[\s,])/.test(d)) d = d.charAt(0).toUpperCase() + d.slice(1);
   }
   return d || (URS.test(h.target) ? "Predicted structure" : "—");
 }
