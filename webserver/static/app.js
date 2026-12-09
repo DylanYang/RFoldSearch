@@ -304,6 +304,10 @@ async function loadResult(id) {
 const fmtE = (e) => e == null ? "—" : e === 0 ? "0" : e < 1e-3 || e >= 1e4
   ? e.toExponential(1).replace("e", "e") : e < 1 ? e.toPrecision(2) : e.toFixed(1);
 const pct = (x) => x == null ? "—" : `${Math.round(100 * x)}%`;
+// sequence and 3Dr identity shown together; a hit whose target sequence is
+// unknown (a stored result from before the NuFold sequences were added) reads N/A
+const pctNA = (x) => x == null ? "N/A" : pct(x);
+const identities = (a) => `${pctNA(a?.seq_identity)} / ${pct(a?.token_identity)}`;
 
 // "#<db>/<rank>" names an open hit, so a single alignment can be shared
 function setHash() {
@@ -352,7 +356,7 @@ function renderBest() {
   const tm = res.rerank === "tm";
   const kv = [
     ["Aligned", a.n_aligned == null ? "—" : `${a.n_aligned} nt`],
-    noSequence(res) ? ["3Dr identity", pct(a.token_identity)] : ["Seq identity", pct(a.seq_identity)],
+    ["Seq identity / 3Dr identity", h.aln ? identities(a) : "—"],
     ["RMSD", a.rmsd == null ? "—" : `${a.rmsd.toFixed(2)} Å`],
     tm ? ["TM-score", h.tm_mean.toFixed(3)] : ["TM-score", h.tm_a != null ? h.tm_a.toFixed(3) : "—"],
     ...(tm || h.evalue == null ? [] : [["E-value", fmtE(h.evalue)]]),
@@ -390,9 +394,9 @@ function shortTarget(h) {
   return h.pdb ? `${h.pdb} ${h.chain}` : h.target;
 }
 
-function noSequence(res) {
-  const h = res.hits.find((x) => x.aln);
-  return !!h && h.aln.t_seq_known === false;
+// a predicted-structure database (NuFold): pLDDT column and Rfam tags
+function isPredicted(res) {
+  return res.hits.some((h) => URS.test(h.target));
 }
 
 // NuFold models are named URS<id>_<taxid>_rank_<n>; the NuFold database page of an
@@ -422,17 +426,17 @@ function targetCell(h) {
 
 // columns of the hit table; `get` gives the value used for sorting
 let sortKey = null, sortDir = -1;
-function tableColumns(res, noSeq) {
+function tableColumns(res, predicted) {
   const tm = res.rerank === "tm";
   const num = (key, label, get, text, title) => ({ key, label, num: true, get, text, title });
   const cols = [];
-  if (noSeq) cols.push(num("plddt", "pLDDT", (h) => h.plddt, (h) => h.plddt == null ? "—" : h.plddt.toFixed(1),
+  if (predicted) cols.push(num("plddt", "pLDDT", (h) => h.plddt, (h) => h.plddt == null ? "—" : h.plddt.toFixed(1),
                            "Mean pLDDT of the predicted model"));
-  cols.push(noSeq
-    ? num("tid", "3Dr identity", (h) => h.aln?.token_identity, (h) => pct(h.aln?.token_identity),
-          "Fraction of aligned pairs with the same 3Dr structural token")
-    : num("sid", "Seq identity", (h) => h.aln?.seq_identity, (h) => pct(h.aln?.seq_identity),
-          "Nucleotide identity over the aligned positions"));
+  // sorts by sequence identity, ties broken by 3Dr identity
+  cols.push(num("sid", "Seq identity / 3Dr identity",
+                (h) => h.aln && (h.aln.seq_identity ?? -1) + 1e-3 * (h.aln.token_identity ?? 0),
+                (h) => h.aln ? identities(h.aln) : "—",
+                "Nucleotide identity / fraction of aligned pairs with the same 3Dr structural token"));
   cols.push(num("rmsd", "RMSD (Å)", (h) => h.aln?.rmsd, (h) => h.aln?.rmsd == null ? "—" : h.aln.rmsd.toFixed(2),
                 "Root-mean-square deviation of the superposed aligned nucleotides"));
   if (tm) {
@@ -455,8 +459,8 @@ function tableColumns(res, noSeq) {
 function renderTable() {
   const res = job.results[activeDb];
   $("tab-meta").innerHTML = res.database.notice ? `<div class="notice">${esc(res.database.notice)}</div>` : "";
-  const noSeq = noSequence(res);
-  const cols = tableColumns(res, noSeq);
+  const predicted = isPredicted(res);
+  const cols = tableColumns(res, predicted);
   const ncol = 3 + cols.length;
   let hits = res.hits;
   if (sortKey) {
@@ -471,7 +475,7 @@ function renderTable() {
     `<th class="num sortable" data-sort="${c.key}"${c.title ? ` title="${esc(c.title)} (click to sort)"` : ' title="Click to sort"'}>${esc(c.label)}${arrow(c)}</th>`).join("")}</tr>`;
   const rows = hits.map((h) => {
     const sp = speciesOf(h);
-    const tags = noSeq && rfamOf(h) ? `<div class="tags"><span class="pill">Rfam ${esc(rfamOf(h))}</span></div>` : "";
+    const tags = predicted && rfamOf(h) ? `<div class="tags"><span class="pill">Rfam ${esc(rfamOf(h))}</span></div>` : "";
     return `<tr class="hit ${h.rank === openRank ? "open" : ""}" data-rank="${h.rank}">
       <td class="rank">${h.rank}</td>
       <td>${targetCell(h)}</td>
@@ -525,7 +529,6 @@ function methodName(m) {
 }
 
 function alignmentHtml(h, a) {
-  const noSeq = a.t_seq_known === false;
   const cq = a.n_aligned ? (a.q_end - a.q_start + 1) / a.q_len : null;
   const ct = a.n_aligned ? (a.t_end - a.t_start + 1) / a.t_len : null;
   // the TM-score of the results table: US-align's in RFoldSearch-TM, the search's TM_a otherwise
@@ -536,8 +539,7 @@ function alignmentHtml(h, a) {
     stat("TM-score", tmScore == null ? "—" : tmScore.toFixed(3)),
     stat("RMSD", a.rmsd == null ? "—" : `${a.rmsd.toFixed(2)} Å`),
     stat("Query / target coverage", `${pct(cq)} / ${pct(ct)}`, `Query ${a.q_start}–${a.q_end}/${a.q_len} · Target ${a.t_start}–${a.t_end}/${a.t_len}`),
-    noSeq ? stat("3Dr identity", pct(a.token_identity))
-          : stat("Seq identity / 3Dr identity", `${pct(a.seq_identity)} / ${pct(a.token_identity)}`),
+    stat("Seq identity / 3Dr identity", identities(a)),
   ].join("");
   const W = 60, lines = [];
   const cell = (ch, chain, pos) => (ch === "-" ? ch : `<span class="nt" data-c="${chain}" data-p="${pos}">${esc(ch)}</span>`);

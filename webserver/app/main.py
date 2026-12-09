@@ -369,6 +369,7 @@ TSV_FIELDS = ["database", "rank", "target", "pdb", "chain", "auth_asym", "desc",
               "raw_evalue", "structure_score", "tm_a", "aligned", "tm_mean",
               "tm_query", "tm_target", "q_start", "q_end",
               "t_start", "t_end", "q_len", "t_len", "n_aligned", "seq_identity",
+              "token_identity",
               "rmsd"]
 
 
