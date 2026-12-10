@@ -447,10 +447,12 @@ function tableColumns(res, predicted) {
   if (predicted) cols.push(num("plddt", "pLDDT", (h) => h.plddt, (h) => h.plddt == null ? "—" : h.plddt.toFixed(1),
                            "Mean pLDDT of the predicted model"));
   // sorts by sequence identity, ties broken by 3Dr identity
-  cols.push(num("sid", "Seq identity / 3Dr identity",
+  // the short header keeps the table within the page width; the summary and
+  // the alignment detail spell it out, as does the tooltip
+  cols.push(num("sid", "Seq / 3Dr identity",
                 (h) => h.aln && (h.aln.seq_identity ?? -1) + 1e-3 * (h.aln.token_identity ?? 0),
                 (h) => h.aln ? identities(h.aln) : "—",
-                "Nucleotide identity / fraction of aligned pairs with the same 3Dr structural token"));
+                "Seq identity / 3Dr identity: nucleotide identity / fraction of aligned pairs with the same 3Dr structural token"));
   cols.push(num("rmsd", "RMSD (Å)", (h) => h.aln?.rmsd, (h) => h.aln?.rmsd == null ? "—" : h.aln.rmsd.toFixed(2),
                 "Root-mean-square deviation of the superposed aligned nucleotides"));
   if (tm) {
@@ -552,7 +554,9 @@ function alignmentHtml(h, a) {
   const stats = [
     stat("TM-score", tmScore == null ? "—" : tmScore.toFixed(3)),
     stat("RMSD", a.rmsd == null ? "—" : `${a.rmsd.toFixed(2)} Å`),
-    stat("Query / target coverage", `${pct(cq)} / ${pct(ct)}`, `Query ${a.q_start}–${a.q_end}/${a.q_len} · Target ${a.t_start}–${a.t_end}/${a.t_len}`),
+    stat("Query / target coverage", `${pct(cq)} / ${pct(ct)}`,
+         `Query: ${a.q_start}–${a.q_end} (total ${a.q_len.toLocaleString("en-US")} nt)<br>` +
+         `Target: ${a.t_start}–${a.t_end} (total ${a.t_len.toLocaleString("en-US")} nt)`),
     stat("Seq identity / 3Dr identity", identities(a)),
   ].join("");
   const W = 60, lines = [];
