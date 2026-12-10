@@ -225,7 +225,8 @@ class Searcher:
 
     def search(self, qtok, top_k=10, top_n=DEFAULT_TOP_N,
                min_diag=DEFAULT_MIN_DIAG, self_idx=-1, rerank=DEFAULT_RERANK,
-               usalign=None, query_entry=None, tie_seed=None):
+               usalign=None, query_entry=None, tie_seed=None,
+               deadline=None, cancel=None):
         """-> list of hit dicts, ranked by the chosen backend's score.
 
         ``rerank="tm_a"`` (default) ranks by ``structure_score``
@@ -238,6 +239,9 @@ class Searcher:
         rather than by database index, at both the prefilter's ``top_n``
         cut and the reranking. ``None`` keeps the historical index-order
         behaviour.
+
+        ``deadline``/``cancel`` bound the US-align call of ``rerank="tm"``
+        (see ``usalign.score_pool``); they do not affect ``tm_a``.
         """
         if rerank not in RERANKERS:
             raise ValueError(
@@ -262,7 +266,8 @@ class Searcher:
                         "the database or pass query_entry"
                     )
                 query_entry = self.ents[self_idx]
-            return self._rerank_tm(query_entry, cand, top_k, usalign, tie_seed)
+            return self._rerank_tm(query_entry, cand, top_k, usalign, tie_seed,
+                                   deadline, cancel)
         (toks, offsets, xyz), qxyz = self._tm_a_inputs(
             qtok, query_entry, self_idx)
         sw, tm_a, aligned = _ss.score_candidates(
@@ -335,13 +340,15 @@ class Searcher:
                 "pass query_entry, or search a chain in the database")
         return flat, qxyz
 
-    def _rerank_tm(self, query_entry, cand, top_k, usalign, tie_seed=None):
+    def _rerank_tm(self, query_entry, cand, top_k, usalign, tie_seed=None,
+                   deadline=None, cancel=None):
         """Rank the candidate pool by US-align TM-score (RFoldSearch-TM)."""
         binary = _usalign.find_usalign(usalign)
         pool = [(self.ids[int(t)], self.ents[int(t)]["coords"],
                  self.ents[int(t)]["mask"]) for t in cand]
         scores, skipped = _usalign.score_pool(
-            binary, query_entry["coords"], query_entry["mask"], pool)
+            binary, query_entry["coords"], query_entry["mask"], pool,
+            deadline=deadline, cancel=cancel)
         self.last_tm_skipped = skipped
         keys = self.tie_keys(tie_seed) if tie_seed is not None else None
 

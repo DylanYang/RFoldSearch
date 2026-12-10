@@ -110,3 +110,68 @@ def test_score_pool_against_the_real_binary():
     assert scores["self"][1] == pytest.approx(1.0, abs=1e-3)
     assert scores["other"][0] < scores["self"][0]
     assert all(0.0 <= v <= 1.0 for pair in scores.values() for v in pair)
+
+
+def _slow_binary(tmp_path):
+    """A stand-in for USalign that starts a child and hangs, as a stuck
+    alignment of a long rRNA would; its pid file shows whether the child
+    was stopped with it."""
+    script = tmp_path.joinpath("slow_usalign")
+    script.write_text("#!" + shutil.which("sh")
+                      + "\nsleep 600 &\necho $! > \"$PIDFILE\"\nwait\n")
+    script.chmod(0o755)
+    return str(script)
+
+
+def _alive(pid):
+    import subprocess
+    st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                        capture_output=True, text=True).stdout.strip()
+    return bool(st) and not st.startswith("Z")       # a zombie is not running
+
+
+def _pool(n=3):
+    rng = np.random.default_rng(3)
+    mask = np.ones(10, dtype=bool)
+    return _coords(rng, 10), mask, [(f"c{i}", _coords(rng, 10), mask) for i in range(n)]
+
+
+@pytest.mark.parametrize("how", ["timeout", "cancelled"])
+def test_score_pool_stops_and_ends_the_process_group(tmp_path, monkeypatch, how):
+    import threading
+    import time
+
+    pidfile = tmp_path.joinpath("child.pid")
+    monkeypatch.setenv("PIDFILE", str(pidfile))
+    q, qm, cands = _pool()
+    cancel = threading.Event()
+    deadline = time.monotonic() + 1.0 if how == "timeout" else None
+    if how == "cancelled":
+        threading.Timer(1.0, cancel.set).start()
+    t0 = time.monotonic()
+    with pytest.raises(usalign.USalignStopped) as exc:
+        usalign.score_pool(_slow_binary(tmp_path), q, qm, cands,
+                           deadline=deadline, cancel=cancel)
+    assert exc.value.reason == how
+    assert time.monotonic() - t0 < 5
+    child = int(pidfile.read_text())
+    for _ in range(20):
+        if not _alive(child):
+            break
+        time.sleep(0.1)
+    assert not _alive(child)
+
+
+def test_score_pool_bounded_run_matches_the_unbounded_one():
+    import threading
+    import time
+
+    binary = shutil.which("USalign") or os.environ.get("USALIGN")
+    if not binary:
+        pytest.skip("USalign binary not available")
+    q, qm, cands = _pool()
+    plain = usalign.score_pool(binary, q, qm, cands)
+    bounded = usalign.score_pool(binary, q, qm, cands,
+                                 deadline=time.monotonic() + 60,
+                                 cancel=threading.Event())
+    assert plain == bounded

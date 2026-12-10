@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 
 import numpy as np
 
@@ -25,6 +27,44 @@ class USalignNotFound(FileNotFoundError):
 
 class USalignFailed(RuntimeError):
     """The USalign binary ran but exited non-zero."""
+
+
+class USalignStopped(RuntimeError):
+    """US-align was stopped before it finished: deadline passed or cancelled.
+
+    ``reason`` is ``"timeout"`` or ``"cancelled"``.
+    """
+
+    def __init__(self, reason: str):
+        super().__init__(f"US-align stopped ({reason})")
+        self.reason = reason
+
+
+def _run_stoppable(cmd, deadline=None, cancel=None, poll=0.5):
+    """Run ``cmd`` to completion unless ``deadline`` (time.monotonic) passes
+    or ``cancel`` (anything with ``is_set()``) is set; then kill its whole
+    process group and raise USalignStopped. Returns (returncode, stdout, stderr).
+    """
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, start_new_session=True)
+    try:
+        while True:
+            try:
+                out, err = proc.communicate(timeout=poll)
+                return proc.returncode, out, err
+            except subprocess.TimeoutExpired:
+                pass
+            if cancel is not None and cancel.is_set():
+                raise USalignStopped("cancelled")
+            if deadline is not None and time.monotonic() >= deadline:
+                raise USalignStopped("timeout")
+    finally:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
 
 
 def find_usalign(explicit: str = None) -> str:
@@ -92,12 +132,17 @@ def assemble_scores(index_to_id: dict, parsed: dict) -> dict:
 
 
 def score_pool(binary: str, query_coords, query_mask, candidates,
-               min_residues: int = MIN_RESIDUES):
+               min_residues: int = MIN_RESIDUES, deadline=None, cancel=None):
     """Score a whole candidate pool in one US-align call.
 
     ``candidates`` is a sequence of ``(id, coords, mask)``. Returns
     ``({id: (tm_query, tm_target)}, [skipped ids])``; a candidate is skipped
     when it has fewer than ``min_residues`` valid residues.
+
+    ``deadline`` (a time.monotonic() value) and ``cancel`` (an object with
+    ``is_set()``, e.g. threading.Event) let a server bound the call: US-align
+    and its process group are killed and USalignStopped is raised. Both
+    default to None, which leaves the run unbounded as before.
     """
     with tempfile.TemporaryDirectory(prefix="rfoldsearch_tm_") as tmp:
         qpath = os.path.join(tmp, "query.pdb")
@@ -123,9 +168,13 @@ def score_pool(binary: str, query_coords, query_mask, candidates,
             fh.write("\n".join(names) + "\n")
         cmd = [binary, qpath, "-dir2", tdir + os.sep, listfile,
                "-mol", "RNA", "-outfmt", "2"]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        if proc.returncode != 0:
+        if deadline is None and cancel is None:
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            code, out, err = proc.returncode, proc.stdout, proc.stderr
+        else:
+            code, out, err = _run_stoppable(cmd, deadline, cancel)
+        if code != 0:
             raise USalignFailed(
-                f"US-align failed (exit {proc.returncode}): {proc.stderr.strip()}"
+                f"US-align failed (exit {code}): {err.strip()}"
             )
-        return assemble_scores(index_to_id, parse_outfmt2(proc.stdout)), skipped
+        return assemble_scores(index_to_id, parse_outfmt2(out)), skipped

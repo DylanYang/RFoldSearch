@@ -27,6 +27,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -40,6 +41,8 @@ from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse,
                                Response)
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
+
+from rfoldsearch.usalign import USalignStopped
 
 from . import remote
 from .engine import Engine, first_rna_chain
@@ -59,6 +62,13 @@ QUEUE_WAIT = float(os.environ.get("RFOLDSEARCH_QUEUE_WAIT_S", "120"))  # nginx r
 BUSY = ("The server is busy right now (all search slots are in use). "
         "Please try again in a minute.")
 TOP_N_CAP = int(os.environ.get("RFOLDSEARCH_TOP_N_CAP", "2000"))
+# RFoldSearch-TM runs US-align on every candidate (seconds each for a long
+# rRNA), so its pool is capped well below TOP_N_CAP and the whole rerank is
+# time-boxed. The box also ends before nginx's 300 s read timeout, counted
+# from the request's arrival so time spent in the queue is included.
+TM_TOP_N_CAP = int(os.environ.get("RFOLDSEARCH_TM_TOP_N_CAP", "200"))
+TM_TIMEOUT = float(os.environ.get("RFOLDSEARCH_TM_TIMEOUT_S", "180"))
+REQUEST_BUDGET = 280.0
 JOBS_DIR = Path(os.environ.get("RFOLDSEARCH_JOBS_DIR", HERE.parent / "jobs"))
 JOB_CACHE = 200                         # records kept in memory
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{8,32}$")
@@ -169,6 +179,8 @@ def health():
         "queued": _waiting,
         "queue_max": QUEUE_MAX,
         "top_n_cap": TOP_N_CAP,
+        "tm_top_n_cap": TM_TOP_N_CAP,
+        "tm_timeout_s": TM_TIMEOUT,
         "max_upload_mb": MAX_UPLOAD // (1024 * 1024),
         "usalign": bool(os.environ.get("USALIGN")),
     }
@@ -183,6 +195,7 @@ def examples():
 # ---- search ------------------------------------------------------------
 @app.post("/api/search")
 async def search(request: Request):
+    arrived = time.monotonic()
     # Parsed here rather than through Form(...) parameters: Starlette caps a
     # non-file form field at 1 MB, and pasted coordinates of a long rRNA
     # chain are larger than that.
@@ -228,6 +241,9 @@ async def search(request: Request):
         raise HTTPException(400, "top_k must be between 1 and 1000")
     if not 1 <= top_n <= TOP_N_CAP:
         raise HTTPException(400, f"top_n must be between 1 and {TOP_N_CAP}")
+    if rerank == "tm" and top_n > TM_TOP_N_CAP:
+        raise HTTPException(400, f"RFoldSearch-TM supports at most {TM_TOP_N_CAP} "
+                                 f"candidates (top_n); use RFoldSearch for a deeper pool")
     if not 1 <= min_diag <= 8:
         raise HTTPException(400, "min_diag must be between 1 and 8")
 
@@ -245,8 +261,24 @@ async def search(request: Request):
                                  f"{MAX_UPLOAD // (1024 * 1024)} MB")
 
     await _take_slot()
+    # Set when the client goes away, so a TM rerank nobody will read is killed
+    # (with its US-align process group) and the slot comes back.
+    cancel = threading.Event()
+
+    async def _watch_disconnect():
+        while not cancel.is_set():
+            if await request.is_disconnected():
+                cancel.set()
+                return
+            await asyncio.sleep(1.0)
+
+    watcher = asyncio.create_task(_watch_disconnect())
     try:
+        if await request.is_disconnected():          # gave up while queued
+            raise HTTPException(503, "search cancelled: the client disconnected")
         loop = asyncio.get_running_loop()
+        deadline = (min(time.monotonic() + TM_TIMEOUT, arrived + REQUEST_BUDGET)
+                    if rerank == "tm" else None)
         try:
             data, notice = await loop.run_in_executor(pool, first_rna_chain, data, name)
         except Exception:               # unreadable here; the encoder reports why
@@ -268,7 +300,14 @@ async def search(request: Request):
                     continue
                 results[key] = await loop.run_in_executor(
                     pool, engine.search, key, enc, top_k,
-                    min(top_n, TOP_N_CAP), min_diag, rerank, tie_seed)
+                    min(top_n, TOP_N_CAP), min_diag, rerank, tie_seed,
+                    deadline, cancel)
+            except USalignStopped as exc:
+                if exc.reason == "cancelled":
+                    raise HTTPException(503, "search cancelled: the client disconnected")
+                raise HTTPException(504, f"RFoldSearch-TM did not finish within "
+                                         f"{TM_TIMEOUT:.0f} s and was stopped. Try fewer "
+                                         f"candidates or databases, or use RFoldSearch.")
             except remote.Offline:
                 raise HTTPException(502, f"the {key!r} database server is "
                                          f"offline; try again later")
@@ -280,6 +319,7 @@ async def search(request: Request):
             except ValueError as exc:             # e.g. query too short for k-mer
                 raise HTTPException(422, str(exc))
     finally:
+        watcher.cancel()
         slots.release()
 
     job = {

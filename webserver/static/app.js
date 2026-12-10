@@ -174,7 +174,9 @@ async function loadHealth() {
     tm.title = "US-align is not installed on this server";
     tm.querySelector("input").disabled = true;
   }
-  $("top_n").max = health.top_n_cap;
+  topNCap = health.top_n_cap;
+  tmTopNCap = health.tm_top_n_cap || 200;
+  applyTopNCap();
   updateGo();
   if (!health.ready) setTimeout(loadHealth, 4000);
 }
@@ -191,6 +193,17 @@ async function loadExamples() {
     const blob = await (await api(`/static/examples/${e.file}`)).blob();
     setFile(blob, `${e.file} — ${e.name}`);
   }));
+}
+
+// RFoldSearch-TM runs US-align on every candidate, so its pool has a lower cap;
+// switching to it brings a larger value down to that cap
+let topNCap = 2000, tmTopNCap = 200;
+function applyTopNCap() {
+  const tm = document.querySelector('#mode input:checked')?.value === "tm";
+  const inp = $("top_n");
+  inp.max = tm ? tmTopNCap : topNCap;
+  inp.title = tm ? `RFoldSearch-TM: at most ${tmTopNCap} candidates` : "";
+  if (+inp.value > +inp.max) inp.value = inp.max;
 }
 
 function wireForm() {
@@ -221,9 +234,10 @@ function wireForm() {
   document.querySelectorAll("#mode label").forEach((l) => l.addEventListener("click", () => {
     if (l.classList.contains("off")) return;
     document.querySelectorAll("#mode label").forEach((x) => x.classList.toggle("on", x === l));
-    setTimeout(updateSummaries, 0);
+    setTimeout(() => { applyTopNCap(); updateSummaries(); }, 0);
   }));
   ["top_k", "top_n", "min_diag"].forEach((id) => $(id).addEventListener("input", updateSummaries));
+  $("top_n").addEventListener("change", () => { applyTopNCap(); updateSummaries(); });
   document.querySelectorAll(".num-step button").forEach((b) => b.addEventListener("click", () => {
     const inp = $(b.dataset.for);
     const max = +inp.max || Infinity;

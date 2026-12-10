@@ -258,7 +258,8 @@ class Engine:
 
     def search(self, db_key: str, enc: dict, top_k: int, top_n: int,
                min_diag: int, rerank: str,
-               tie_seed: Optional[int]) -> dict:
+               tie_seed: Optional[int], deadline: Optional[float] = None,
+               cancel=None) -> dict:
         import numpy as np
         h = self.databases[db_key]
         s = h.searcher
@@ -267,7 +268,8 @@ class Engine:
         with h.lock:
             hits = s.search(
                 qtok, top_k=top_k, top_n=top_n, min_diag=min_diag,
-                rerank=rerank, query_entry=enc, tie_seed=tie_seed)
+                rerank=rerank, query_entry=enc, tie_seed=tie_seed,
+                deadline=deadline, cancel=cancel)
         seconds = time.perf_counter() - t0
         t1 = time.perf_counter()
         for n, hit in enumerate(hits):
