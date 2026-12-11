@@ -496,7 +496,7 @@ function renderTable() {
       <td class="rank">${h.rank}</td>
       <td>${targetCell(h)}</td>
       <td class="desc"><div class="t" title="${esc(h.title || h.desc || "")}">${esc(rnaName(h))}</div>
-        ${sp.name ? `<div class="o" title="${sp.taxon ? `taxon ${sp.taxon}` : ""}">${esc(sp.name)}</div>` : ""}${tags}</td>
+        ${sp.name ? `<div class="o" title="${esc(sp.name)}${sp.taxon ? ` (taxon ${sp.taxon})` : ""}">${esc(sp.name)}</div>` : ""}${tags}</td>
       ${cols.map((c) => `<td class="num">${c.html ? c.html(h) : c.text(h)}</td>`).join("")}</tr>
       ${h.rank === openRank ? `<tr><td class="detail" colspan="${ncol}">${detailHtml(h)}</td></tr>` : ""}`;
   }).join("");
