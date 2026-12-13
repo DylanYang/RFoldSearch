@@ -67,6 +67,7 @@ one takes minutes, which is why the healthcheck has a long start period.
 | `RFOLDSEARCH_TOP_N_CAP` | Largest candidate depth a request may ask for (default 2000). |
 | `RFOLDSEARCH_TM_TOP_N_CAP` | Largest candidate depth for RFoldSearch-TM, which runs US-align on every candidate (default 200; larger requests get 400). |
 | `RFOLDSEARCH_TM_TIMEOUT_S` | Time limit for the RFoldSearch-TM rerank of one request, in seconds (default 180, and never past 280 s after the request arrived, inside nginx's 300 s). US-align's process group is then killed, the slot is released and the API returns 504. A client that disconnects has its rerank killed the same way. |
+| `RFOLDSEARCH_RR3DD` | Optional RR3DD fold table written by `scripts/build_rr3dd.py`. Hits from experimental databases are then labelled with their RR3DD global-fold cluster (fold, fold size, centre chain), matched on PDB id and author chain id, in the results table, the alignment details and the TSV export (`N/A` for chains RR3DD does not classify). Search and ranking are unchanged. Unset: no labels. |
 | `RFOLDSEARCH_MAX_UPLOAD_MB` | Upload size limit (default 32). |
 | `USALIGN` | Path to the `USalign` binary. Without it `rerank=tm` returns 501 and the rest of the server works normally. |
 | `RFOLDSEARCH_JOBS_DIR` | Where search records are stored as JSON (default `./jobs`). Nothing expires them yet. |

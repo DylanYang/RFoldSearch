@@ -410,7 +410,7 @@ TSV_FIELDS = ["database", "rank", "target", "pdb", "chain", "auth_asym", "desc",
               "tm_query", "tm_target", "q_start", "q_end",
               "t_start", "t_end", "q_len", "t_len", "n_aligned", "seq_identity",
               "token_identity",
-              "rmsd"]
+              "rmsd", "rr3dd_fold", "rr3dd_fold_size", "rr3dd_representative"]
 
 
 @app.get("/api/result/{job_id}/download")
@@ -425,8 +425,11 @@ def download(job_id: str, format: str = "tsv"):
     w = csv.DictWriter(buf, TSV_FIELDS, delimiter="\t", extrasaction="ignore")
     w.writeheader()
     for db, res in job["results"].items():
+        # databases labelled with RR3DD folds: an unclassified chain is N/A
+        na = {k: "N/A" for k in TSV_FIELDS if k.startswith("rr3dd_")} \
+            if (res.get("database") or {}).get("rr3dd") else {}
         for hit in res["hits"]:
-            row = dict(hit, **(hit.get("aln") or {}), database=db)
+            row = {**na, **hit, **(hit.get("aln") or {}), "database": db}
             w.writerow({k: row.get(k, "") for k in TSV_FIELDS})
     return Response(buf.getvalue(), media_type="text/tab-separated-values",
                     headers={"Content-Disposition":

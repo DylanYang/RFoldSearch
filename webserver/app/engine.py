@@ -18,6 +18,11 @@ Each database may carry a display sidecar, ``<db>.meta.json`` written by
 and, for PDB chains, the RCSB description, organism and resolution. Hits
 are annotated from it and given an alignment (``align.describe``); without
 it a database still searches, just with bare ids and no sequence lines.
+
+Experimental hits are also labelled with their RR3DD fold when
+``RFOLDSEARCH_RR3DD`` names a sidecar written by ``scripts/build_rr3dd.py``.
+It is matched on the PDB id and author chain id, kept apart from the search
+index, and leaves the search and ranking unchanged.
 """
 from __future__ import annotations
 
@@ -54,6 +59,37 @@ def organism_of(target: str) -> Optional[str]:
         return f"taxon {m.group(1)}"
     common = f" ({t['common']})" if t.get("common") else ""
     return f"{t['name']}{common} \u00b7 taxon {m.group(1)}"
+
+
+def load_rr3dd(path: Optional[str]) -> Optional[dict]:
+    """The RR3DD fold table, or None when not configured or unreadable."""
+    if not path:
+        return None
+    try:
+        with open(path) as fh:
+            d = json.load(fh)
+        d["chains"], d["folds"]          # the two tables the lookup needs
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"[engine] RR3DD sidecar {path!r} not loaded: "
+              f"{type(exc).__name__}: {exc}", flush=True)
+        return None
+    print(f"[engine] RR3DD {d.get('version')}: {len(d['chains']):,} chains "
+          f"in {len(d['folds']):,} folds", flush=True)
+    return d
+
+
+def rr3dd_fold(table: Optional[dict], ann: dict) -> Optional[dict]:
+    """RR3DD fields for an annotated PDB chain, matched on PDB id + author chain."""
+    if not table or not ann.get("pdb") or not ann.get("auth_asym"):
+        return None
+    fold = table["chains"].get(f"{ann['pdb'].upper()}_{ann['auth_asym']}")
+    if fold is None:
+        return None
+    f = table["folds"].get(fold, {})
+    return {"rr3dd_fold": fold, "rr3dd_fold_size": f.get("size"),
+            "rr3dd_representative": f.get("rep")}
+
+
 _ANNOTATION = ("pdb", "chain", "auth_asym", "desc", "organism", "title",
                "method", "resolution", "rfam", "plddt", "msa_depth")
 
@@ -136,6 +172,7 @@ class DatabaseHandle:
     built: Optional[str] = None
     notice: Optional[str] = None
     url: Optional[str] = None
+    rr3dd: Optional[dict] = None                   # source + coverage, if labelled
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def info(self) -> dict:
@@ -144,6 +181,7 @@ class DatabaseHandle:
                 "built": self.built,
                 "notice": self.notice,
                 "url": self.url,
+                "rr3dd": self.rr3dd,
                 "evalue_calibrated": (self.searcher.power_ev is not None
                                       or self.searcher.experimental_ev is not None
                                       or self.searcher.predicted_ev is not None)}
@@ -160,6 +198,7 @@ class Engine:
         self._spec = spec
         self.ready = False
         self.error: Optional[str] = None
+        self.rr3dd: Optional[dict] = None
 
     # ---- startup ---------------------------------------------------
     def load(self) -> None:
@@ -222,6 +261,16 @@ class Engine:
                   f"{'' if h.meta else ' (no sidecar)'}", flush=True)
         if not self.databases:
             raise RuntimeError("no databases configured")
+        self.rr3dd = load_rr3dd(os.environ.get("RFOLDSEARCH_RR3DD"))
+        if self.rr3dd:
+            for h in self.databases.values():
+                n = sum(rr3dd_fold(self.rr3dd, a) is not None for a in h.meta.values())
+                if n:                           # experimental databases only
+                    h.rr3dd = {k: self.rr3dd.get(k) for k in
+                               ("name", "version", "release", "url", "fold_url")}
+                    h.rr3dd["n_labelled"] = n
+                    print(f"[engine] {h.key}: {n:,} of {h.n_chains:,} chains "
+                          f"have an RR3DD fold", flush=True)
         self.ready = True
 
     # ---- one search ------------------------------------------------
@@ -275,6 +324,8 @@ class Engine:
         for n, hit in enumerate(hits):
             ann = h.meta.get(hit["target"], {})
             hit.update({k: ann[k] for k in _ANNOTATION if ann.get(k) is not None})
+            if h.rr3dd:
+                hit.update(rr3dd_fold(self.rr3dd, ann) or {})
             if "organism" not in hit:
                 org = organism_of(hit["target"])
                 if org:

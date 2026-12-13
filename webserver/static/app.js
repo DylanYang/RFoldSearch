@@ -402,6 +402,26 @@ const URS = /^(URS[0-9A-F]{10})_(\d+)(?:_rank_(\d+))?/;
 
 const rfamOf = (h) => (h.rfam && h.rfam !== "N/A" ? h.rfam : null);
 
+// RR3DD global-fold classification of experimental chains (database info carries
+// the release; hits carry rr3dd_fold, rr3dd_fold_size, rr3dd_representative)
+const rr3ddInfo = () => job.results[activeDb]?.database?.rr3dd || null;
+const rr3ddTitle = (h, r) => `RR3DD ${r.version} fold ${h.rr3dd_fold}: ` +
+  `${(h.rr3dd_fold_size ?? 0).toLocaleString("en-US")} chains` +
+  (h.rr3dd_representative ? `, centre ${h.rr3dd_representative.replace("_", " ")}` : "") +
+  ". Global 3D-structure classification (RMalign), not a homology call.";
+function rr3ddRow(h) {
+  const r = rr3ddInfo();
+  if (!r) return "";
+  const site = `<a href="${esc(r.url)}" target="_blank" rel="noopener">RR3DD ${esc(r.version)} ↗</a>`;
+  if (h.rr3dd_fold == null)
+    return `<div class="r"><span>RR3DD</span><span>N/A <span class="muted">(chain not classified in ${site})</span></span></div>`;
+  const fold = `<a href="${esc(r.fold_url.replace("{fold}", encodeURIComponent(h.rr3dd_fold)))}" target="_blank" rel="noopener"` +
+    ` title="${esc(rr3ddTitle(h, r))}">Fold ${esc(h.rr3dd_fold)} ↗</a>`;
+  const size = h.rr3dd_fold_size != null ? ` · ${h.rr3dd_fold_size.toLocaleString("en-US")} chains` : "";
+  const rep = h.rr3dd_representative ? ` · centre ${esc(h.rr3dd_representative.replace("_", " "))}` : "";
+  return `<div class="r"><span>RR3DD</span><span>${fold}${size}${rep} <span class="muted">(${site})</span></span></div>`;
+}
+
 function shortTarget(h) {
   const u = !h.pdb && h.target.match(URS);
   if (u) return u[1];
@@ -489,9 +509,14 @@ function renderTable() {
   const arrow = (c) => (c.key === sortKey ? `<span class="arrow">${sortDir < 0 ? "▾" : "▴"}</span>` : "");
   const head = `<tr><th></th><th>Target</th><th>RNA / organism</th>${cols.map((c) =>
     `<th class="num sortable" data-sort="${c.key}"${c.title ? ` title="${esc(c.title)} (click to sort)"` : ' title="Click to sort"'}>${esc(c.label)}${arrow(c)}</th>`).join("")}</tr>`;
+  const rr3dd = rr3ddInfo();
   const rows = hits.map((h) => {
     const sp = speciesOf(h);
-    const tags = predicted && rfamOf(h) ? `<div class="tags"><span class="pill">Rfam ${esc(rfamOf(h))}</span></div>` : "";
+    const pills = [];
+    if (predicted && rfamOf(h)) pills.push(`<span class="pill">Rfam ${esc(rfamOf(h))}</span>`);
+    if (rr3dd && h.rr3dd_fold != null)
+      pills.push(`<span class="pill" title="${esc(rr3ddTitle(h, rr3dd))}">RR3DD fold ${esc(h.rr3dd_fold)}</span>`);
+    const tags = pills.length ? `<div class="tags">${pills.join("")}</div>` : "";
     return `<tr class="hit ${h.rank === openRank ? "open" : ""}" data-rank="${h.rank}">
       <td class="rank">${h.rank}</td>
       <td>${targetCell(h)}</td>
@@ -584,7 +609,7 @@ function alignmentHtml(h, a) {
   const res = Number(h.resolution);
   const resolution = h.resolution != null && h.resolution !== "" && res > 0
     ? `<div class="r"><span>Resolution</span><span>${res.toFixed(2)} Å</span></div>` : "";
-  const top = structure + method + resolution + links;
+  const top = structure + method + resolution + rr3ddRow(h) + links;
   return `${top ? `<div class="summary">${top}</div>` : ""}
     <div class="stats">${stats}</div>
     ${lines.length ? `<pre class="aln">${lines.join("\n")}</pre><div class="aln-note">Click a nucleotide to locate it, and its aligned partner, in the 3D view.</div>`
